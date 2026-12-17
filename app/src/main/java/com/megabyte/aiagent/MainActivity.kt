@@ -78,7 +78,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val savedUrl = prefs.getString("server_url", "") ?: ""
 
         urlInput = EditText(this).apply {
-            hint = "Вставь ссылку trycloudflare.com..."
+            hint = "Вставь ссылку pinggy..."
             setText(savedUrl)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
@@ -100,6 +100,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val rawUrl = urlInput.text.toString().trim()
             if (rawUrl.isNotEmpty()) {
                 prefs.edit().putString("server_url", rawUrl).apply()
+                urlInput.clearFocus()
                 connectWebSocket(rawUrl)
             } else {
                 appendLog("Вставь ссылку из Colab!")
@@ -118,6 +119,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnRow.addView(btnAccess)
 
         btnTalk = createBtn("ГОВОРИТЬ КОМАНДУ", "#2E7D32") {
+            urlInput.clearFocus()
             startVoiceListening()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -152,7 +154,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         logText = TextView(this).apply {
-            text = "1. Нажми ДОСТУП К ЭКРАНУ и включи AI Phone Agent.\n2. Вставь ссылку из Colab и нажми ПОДКЛЮЧИТЬ.\n3. Нажми ГОВОРИТЬ КОМАНДУ (работает и через телефон, и через наушники).\n"
+            text = "1. Включи AI Phone Agent в ДОСТУП К ЭКРАНУ.\n2. Вставь ссылку из Colab и нажми ПОДКЛЮЧИТЬ.\n3. Нажми ГОВОРИТЬ КОМАНДУ.\n"
             setTextColor(Color.parseColor("#CFD8DC"))
             textSize = 14f
         }
@@ -224,7 +226,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 isConnected.set(true)
-                appendLog("СЕРВЕР ПОДКЛЮЧЕН! Живой поток экрана запущен.")
+                appendLog("СЕРВЕР ПОДКЛЮЧЕН!")
                 speakOut("Сервер подключен")
                 startLiveScreenStream()
             }
@@ -264,7 +266,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                 }
-                Thread.sleep(1200)
+                Thread.sleep(1500)
             }
         }.start()
     }
@@ -334,10 +336,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun sendNextStepToServer() {
         if (!isExecutingTask.get() || !isConnected.get()) return
-        if (stepCount >= 12) {
+        if (stepCount >= 8) {
             isExecutingTask.set(false)
-            appendLog("Достигнут лимит 12 шагов.")
-            speakOut("Задача остановлена по лимиту шагов")
+            appendLog("Задача завершена (8 шагов).")
             return
         }
         stepCount++
@@ -389,14 +390,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     scheduleNextStep(1800)
                 }
                 "type" -> {
-                    val text = obj.optString("text", "")
-                    svc?.performTypeText(text)
-                    scheduleNextStep(1500)
+                    val activePkg = svc?.rootInActiveWindow?.packageName?.toString().orEmpty()
+                    if (activePkg == packageName) {
+                        appendLog("Пропускаю ввод в окно самого агента.")
+                        isExecutingTask.set(false)
+                    } else {
+                        val text = obj.optString("text", "")
+                        svc?.performTypeText(text)
+                        scheduleNextStep(1500)
+                    }
                 }
                 "open_app" -> {
                     val target = obj.optString("target", "")
-                    svc?.openAppByName(target)
-                    scheduleNextStep(2500)
+                    val opened = svc?.openAppByName(target) ?: false
+                    if (!opened) {
+                        appendLog("Не найдено приложение: $target")
+                        speakOut("Не удалось открыть $target")
+                        isExecutingTask.set(false)
+                    } else {
+                        scheduleNextStep(2500)
+                    }
                 }
                 "back" -> {
                     svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
